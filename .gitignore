@@ -1,0 +1,16 @@
+# Python environment and caches
+.venv/
+__pycache__/
+
+# GRID data is licensed for the hackathon only - never commit it or anything derived from it
+*.csv
+*.zst
+*.zip
+
+# Personal IDE state and macOS files
+.idea/workspace.xml
+.DS_Store
+
+# Derived outputs (built from GRID data)
+prematch-*.html
+pick_backtest.json

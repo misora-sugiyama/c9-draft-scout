@@ -1,3 +1,4 @@
 streamlit>=1.40
 pandas>=2.2
+altair>=5
 zstandard; python_version < "3.14"

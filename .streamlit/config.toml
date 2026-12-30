@@ -1,0 +1,14 @@
+[server]
+# Re-run the app automatically when app.py is saved
+runOnSave = true
+
+[global]
+disableWidgetStateDuplicationWarning = true
+
+# Blue accent instead of Streamlit's default red. Light and dark are set separately, so the app
+# still follows the viewer's light or dark system setting.
+[theme.light]
+primaryColor = "#1c6fd1"
+
+[theme.dark]
+primaryColor = "#2f8cf0"
