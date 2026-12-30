@@ -96,7 +96,9 @@ def objective_sentence(profile, team_name):
         return None
     row = p.loc[p["Diff (pts)"].abs().idxmax()]
     more = "more" if row["Diff (pts)"] > 0 else "less"
-    return (f"Biggest objective tendency: **{team_name}** gets **{row['Objective'].lower()}** in "
+    name = row["Objective"]
+    name = name if name in ("Atakhan", "Rift Herald") else name.lower()   # proper names keep their capitals
+    return (f"Biggest objective tendency: **{team_name}** gets **{name}** in "
             f"**{row['Team %']}%** of games, {abs(row['Diff (pts)'])} pts {more} often than "
             f"teams on the same sides ({row['Expected %']}%).")
 

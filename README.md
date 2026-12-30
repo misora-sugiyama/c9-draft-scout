@@ -19,6 +19,9 @@ answers for both moments.
   support rules from a support main, warns what their picks mean for the early game (roam timing,
   jungle route), and between games shows what each player has left under Fearless Draft.
 
+The screens follow one rule: each turn of the draft gets one clear answer in a sentence, and the
+tables behind it are one click away.
+
 Everything is computed from the official GRID esports data (LCK, LEC, LCS, LTA, 2025-2026:
 745 series, 1,735 games). The pick, ban and jungle-start predictions are tested on games played after
 the data they learned from, and in replay mode every number on screen comes from earlier games only.
@@ -29,17 +32,20 @@ the data they learned from, and in replay mode every number on screen comes from
 
 ## Try it in 60 seconds
 
-Run `streamlit run app.py` (see [Run it](#run-it)). The very first start loads the GRID data and
-builds the tables, which takes about 2 minutes; after that the app opens in seconds.
+Open the live demo at **https://c9-draft-scout.streamlit.app/**, or run `streamlit run app.py`
+(see [Run it](#run-it)). The very first start loads the GRID data and builds the tables, which
+takes about 2 minutes; after that the app opens in seconds. The demo goes to sleep when nobody
+has used it for a while, so it may need that first start again.
 
-1. Choose **FlyQuest** as the opponent in the sidebar.
-2. Click **Draft room**, then **Replay one of their past games**, and pick
-   *2026-05-23 vs Cloud9 Kia*, game **4**.
-3. Move the **Draft step** slider from 6 to 20. At each step the app shows its advice for that
+1. Choose **FlyQuest** in the opponent menu at the top of the page.
+2. Click **Draft room**, then **Replay a past draft**, and pick *2026-05-23 vs Cloud9 Kia*,
+   game **4**.
+3. Press **Next turn** to go from step 6 to 20. At each step the app shows its advice for that
    turn, then what Cloud9 or FlyQuest really did and where the model had ranked it. In this game
    7 of the 10 picks were in the model's top 5 when they were made; over the whole test set it is
    about half.
-4. Click **One-click pre-match report** in the sidebar for the printable scouting sheet.
+4. Go back to **Pre-match prep** and click **Download the report** for the printable scouting
+   sheet.
 
 ```mermaid
 flowchart LR
@@ -54,13 +60,14 @@ flowchart LR
 
 ## Draft room
 
-- **Draft board** in pro order (6 bans, B1 R1 R2 B2 B3 R3, 4 bans, R4 B4 B5 R5), entered as one
-  list; champions locked by Fearless Draft in earlier games are left out everywhere. Draft order
+- **Draft board** in pro order (6 bans, B1 R1 R2 B2 B3 R3, 4 bans, R4 B4 B5 R5), entered one
+  slot at a time (choose the champion, then **Lock in**; **Undo** and **Start over** fix
+  mistakes); champions locked by Fearless Draft in earlier games are left out everywhere. Draft order
   and map side are set separately: under Riot's First Selection rule (2026) a team chooses either
   the side or the draft order, and 245 of the 1,735 games (68% of 2026 LCS games) have red side
   picking first.
-- **Replay a past game.** Pick one of the opponent's real games and move a slider through the
-  draft: at every turn the app shows what it would have said, then what really happened and where
+- **Replay a past draft.** Pick one of the opponent's real games and step through the draft with
+  **Next turn** and **Back**: at every turn the app shows what it would have said, then what really happened and where
   the model had ranked it. The model, the support rules, the alerts and the comfort pools are all
   rebuilt from the games played before that game only.
 - **First Selection advice** (before the draft): under Riot's 2026 rule the team with the choice
@@ -70,10 +77,11 @@ flowchart LR
   predictions include each team's own ban habits.
 ![Lock now and the support rules](docs/screenshots/draft-advice.jpg)
 
-- **Your pick: lock now or wait.** For every good fit for your open roles, the chance the
-  opponent picks or bans it before your next pick (from the pick model and recent ban rates).
-  *Lock now* = good fits at risk; *Can wait* = good fits that will still be there. Each line says
-  why (risk, the player's recent games, flex pick).
+- **Your pick: lock now or wait.** The top suggestion is shown large with the reason, other
+  options as names, and the full table under *See every option*. For every good fit for your
+  open roles the app works out the chance the opponent picks or bans it before your next pick
+  (from the pick model and recent ban rates). *Lock now* = good fits at risk; *Can wait* = good
+  fits that will still be there. Each line says why (risk, the player's recent games, flex pick).
 - **Support rules** (the author is a support/mid main; the data can't see these, so they are
   written as rules). Lock the support early when:
   1. supports have little impact in the current meta, measured as supports getting well under
@@ -93,7 +101,14 @@ flowchart LR
 
 ## Pre-match prep
 
-**One-click pre-match report** (sidebar and *Report* tab)
+![Pre-match prep overview](docs/screenshots/overview.jpg)
+
+**Overview.** The opponent's name, record and the habits that stand out most against the league,
+each written as one sentence (draft, ban targets, objectives, jungler, support, lane swaps), then
+their jungler's first clear on each side. Every table and chart behind it is under
+*All the numbers*.
+
+**One-click pre-match report** (button at the top of Pre-match prep, and the *Report* tab)
 - A single HTML page for the selected opponent, ready to open in any browser or print to
   PDF: auto-written key takeaways, role timing, ban targets, champion pools, objective
   priority, the jungler's route (with maps), the support's roaming profile and recent games.
@@ -224,7 +239,8 @@ Five scripts turn the raw GRID event feeds into small tables; the Streamlit app 
 
 `macro.py` (objectives, jungle route prediction and its backtest, roams, counter-pick value),
 `draft.py` (draft order, lock-now/can-wait advice, support rules, pocket picks), `report.py` (the
-one-page HTML report and its SVG maps) and `app.py` (the Streamlit app) do the rest.
+one-page HTML report and its SVG maps), `ui.py` (the app's stylesheet and display blocks) and
+`app.py` (the Streamlit app) do the rest.
 
 ## Run it
 

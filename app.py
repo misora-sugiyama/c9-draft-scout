@@ -26,8 +26,9 @@ import streamlit as st
 import draft
 import macro
 import setup_data
+import ui
 import predict
-from report import prematch_report
+from report import prematch_report, takeaway_items
 from rift import CAMPS, LANE_LINES
 
 DATA_DIR = Path(os.environ.get("C9_DATA", Path.home() / "c9-data" / "processed"))
@@ -447,8 +448,8 @@ def report_context(team_id, teams, tg, picks, macro_data, filter_text):
 
 # ---------------------------------------------------------------- page
 
-st.set_page_config(page_title="C9 Draft Scout", layout="wide")
-st.title("C9 Draft Scout")
+st.set_page_config(page_title="C9 Draft Scout", layout="wide", initial_sidebar_state="collapsed")
+ui.inject_css()
 
 if not setup_data.tables_ready():
     # A fresh clone or the hosted demo after a restart: the GRID data may not be bundled, so load it
@@ -466,64 +467,92 @@ df_all = load_drafts(str(DRAFTS), file_stamp(DRAFTS))
 lanes = load_lanes(str(LANES), file_stamp(LANES))
 champs = load_champions(str(CHAMPIONS), file_stamp(CHAMPIONS))
 leagues = sorted(df_all["league"].dropna().unique())
-st.markdown("Scout the opponent before match day, then get help pick by pick in the draft room. "
-            "Built for Fearless Draft.")
-st.caption(f"From official GRID esports data ({', '.join(leagues)} · "
-           f"{df_all['date'].min():%b %Y} to {df_all['date'].max():%b %Y}). Pick, ban and jungle-start predictions are tested on later games.")
 
 with st.sidebar:
-    st.header("Filters")
+    st.header("Data range")
     chosen = st.multiselect("Leagues", leagues, default=leagues)
     period = st.radio("Period", list(PERIODS))
-    df = filter_data(df_all, chosen, PERIODS[period])
-    if df.empty:
-        st.warning("No games match these filters.")
-        st.stop()
-    teams = team_directory(df)
-    team_id = st.selectbox(
-        "Opponent team", list(teams.index),
-        format_func=lambda tid: f"{teams.at[tid, 'name']} ({teams.at[tid, 'games']} games)")
+    st.caption(f"Official GRID esports data, {df_all['date'].min():%B %Y} to {df_all['date'].max():%B %Y}. "
+               "Pick, ban and jungle-start predictions are tested on later games.")
     if lanes is None or champs is None:
         st.info("Run build_laneswaps.py and build_champions.py to see lane swaps and ranged tops.")
+df = filter_data(df_all, chosen, PERIODS[period])
+if df.empty:
+    st.warning("No games match the data range in the sidebar.")
+    st.stop()
+teams = team_directory(df)
+
+PREP, DRAFT = "Pre-match prep", "Draft room"
+nav_brand, nav_team, nav_mode = st.columns([1.1, 1.5, 1.7], vertical_alignment="center")
+with nav_brand:
+    ui.brand("C9 Draft Scout")
+with nav_team:
+    team_id = st.selectbox("Opponent", list(teams.index), key="opponent", label_visibility="collapsed",
+                           format_func=lambda tid: f"Opponent: {teams.at[tid, 'name']}")
 
 picks = df[df["action"] == "pick"]
 tg = build_team_games(df, lanes, champs)
 
 macro_data = load_macro(str(DATA_DIR), file_stamp(*(DATA_DIR / name for name in MACRO_FILES)))
 objectives, jungle, jungle_paths, roams, lane_gold = macro_data
-report_html = prematch_report(report_context(team_id, teams, tg, picks, macro_data,
-                                             f"{', '.join(chosen)} · {period}"))
+report_ctx = report_context(team_id, teams, tg, picks, macro_data, f"{', '.join(chosen)} · {period}")
+report_html = prematch_report(report_ctx)
 report_file = f"prematch-{str(teams.at[team_id, 'name']).lower().replace(' ', '-')}.html"
-with st.sidebar:
-    st.download_button("One-click pre-match report", report_html, file_name=report_file, mime="text/html",
-                       help="Draft, bans, objectives, jungle and support roams for this team on one page.")
 
-PREP, DRAFT = "Pre-match prep", "Draft room"
 # Streamlit forgets a widget's value when the widget is not drawn, so switching to Pre-match prep
 # in the middle of a draft would wipe the draft entered so far. Saving these keys again on every
 # run keeps them while the other mode is shown.
-KEEP_ACROSS_MODES = ("draft_source", "your_team", "our_side", "our_order", "game_no", "locked", "draft_seq",
+KEEP_ACROSS_MODES = ("draft_source", "your_team", "our_side", "our_order", "game_no", "locked",
                      "replay_draft_series", "replay_game", "replay_step")
 for _key in KEEP_ACROSS_MODES:
     if _key in st.session_state:
         st.session_state[_key] = st.session_state[_key]
-mode = st.radio("Mode", [PREP, DRAFT], key="mode", horizontal=True, label_visibility="collapsed",
-                captions=["Scout the opponent before match day", "Live help during the draft and between games"])
+with nav_mode:
+    mode = st.radio("Mode", [PREP, DRAFT], key="mode", horizontal=True, label_visibility="collapsed")
+
+
+def go_to_draft_room():
+    st.session_state["mode"] = DRAFT
+
+
+def show_overview(c):
+    """Pre-match prep, first screen: the opponent in one page of plain sentences."""
+    games = tg[tg["team_id"] == team_id]
+    blue, red = (games["side"] == "blue").sum(), (games["side"] == "red").sum()
+    ui.hero(c["team"], f"{len(games)} games in the data, last played on {games['date'].max():%-d %B %Y}. "
+                       f"They won {games['won'].mean():.0%} of them, {blue} on blue side and {red} on red.")
+    _, b1, b2, _ = st.columns([0.7, 1, 1, 0.7])
+    with b1:
+        st.download_button("Download the report", report_html, file_name=report_file, mime="text/html",
+                           type="primary", key="report_download", width="stretch")
+    with b2:
+        st.button("Open the draft room", on_click=go_to_draft_room, key="open_draft_room", width="stretch")
+    if len(games) < MIN_GAMES:
+        st.warning(f"Only {len(games)} games in this data range, so treat the percentages as rough.")
+
+    ui.section("What to know", f"The biggest habits of {c['team']}, each measured against the rest of the league.")
+    ui.tiles(takeaway_items(c), columns=2)
+
+    j = c.get("jungle")
+    if j and any(p is not None and len(p) for p in j["paths"].values()):
+        ui.section(f"How {j['name']} starts the game",
+                   "Their jungler's first clear in the last 15 games on each side, from 1:30 to 3:15. "
+                   "Green routes started on the top half of the map, orange ones on the bottom half.")
+        cols = st.columns(2)
+        for col, side in zip(cols, ("blue", "red")):
+            paths = j["paths"].get(side)
+            if paths is not None and len(paths):
+                with col:
+                    st.altair_chart(map_chart(paths, f"On {side} side"))
+
 
 # ======================================================== tab 1: one team
 def show_team_scouting():
     team_name = teams.at[team_id, "name"]
     games = tg[tg["team_id"] == team_id]
 
-    st.header(team_name)
-    st.caption(f"Last game {games['date'].max():%Y-%m-%d} · "
-               f"latest patch {games.sort_values('date')['patch_label'].iloc[-1]}")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Games", len(games))
-    c2.metric("Win rate", pct(games["won"].mean()))
-    c3.metric("Blue / Red", f"{(games['side'] == 'blue').sum()} / {(games['side'] == 'red').sum()}")
-    if len(games) < MIN_GAMES:
-        st.warning(f"Only {len(games)} games in this filter, so treat the percentages below as rough.")
+    st.caption(f"Last game {games['date'].max():%Y-%m-%d}, latest patch "
+               f"{games.sort_values('date')['patch_label'].iloc[-1]}.")
 
     # --- draft timing
     st.subheader("When do they lock each role?")
@@ -894,24 +923,27 @@ def board_html(state, headers):
         rows[slot["side"]][slot["action"]].append(slot)
 
     def cell(slot):
-        style = "border:2px solid #f0a020;" if slot["next"] else "border:1px solid #d0d5dc;"
-        text = slot["champion"] or "&nbsp;"
-        return (f'<div style="{style}border-radius:6px;padding:4px 8px;margin:3px 0;min-height:30px">'
-                f'<span style="color:#7a828c;font-size:11px">{slot["slot"]}</span> '
-                f'<b>{html_escape(text) if slot["champion"] else text}</b></div>')
+        cls = "slot" + (" ban" if slot["action"] == "ban" else "") + (" next" if slot["next"] else "")
+        text = html_escape(slot["champion"]) if slot["champion"] else ""
+        return f'<div class="{cls}"><small>{slot["slot"]}</small><b>{text}</b></div>'
 
     cols = []
     for side, order in (("blue", "first pick"), ("red", "second pick")):
         name, map_side = headers[side]
-        color = "#2a62c9" if map_side == "blue" else "#c93a3a"
+        dot = "var(--blue-side)" if map_side == "blue" else "var(--red-side)"
         bans = "".join(cell(s) for s in rows[side]["ban"])
         picks_ = "".join(cell(s) for s in rows[side]["pick"])
-        cols.append(f'<div style="flex:1"><div style="font-weight:700;color:{color};margin-bottom:4px">'
-                    f'{html_escape(name)} ({map_side} side, {order})</div>'
-                    f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
-                    f'<div><div style="font-size:12px;color:#7a828c">Bans</div>{bans}</div>'
-                    f'<div><div style="font-size:12px;color:#7a828c">Picks</div>{picks_}</div></div></div>')
-    return f'<div style="display:flex;gap:28px">{cols[0]}{cols[1]}</div>'
+        cols.append(f'<div><div class="team"><i style="background:{dot}"></i>{html_escape(name)}</div>'
+                    f'<div class="sub">{map_side.title()} side, {order}</div>'
+                    f'<div class="cols"><div><div class="head">Bans</div>{bans}</div>'
+                    f'<div><div class="head">Picks</div>{picks_}</div></div></div>')
+    return f'<div class="board">{cols[0]}{cols[1]}</div>'
+
+
+def sentence(why):
+    """'may be gone (23%); Zven: 4 recent games' -> 'May be gone (23%). Zven: 4 recent games.'"""
+    parts = [p.strip() for p in str(why).split(";") if p.strip()]
+    return " ".join(p[0].upper() + p[1:] + ("" if p.endswith(".") else ".") for p in parts)
 
 
 def team_lineup(tid):
@@ -949,15 +981,16 @@ def show_draft_alerts(state, them, their_map_side, model, tg_=None, picks_=None)
         league_first = rg["first_roam_secs"].median()
         player_id = them["roster"].get("support")
         prof = macro.support_profile(rg, player_id) if player_id else None
-        text = f"**Support {champ}**"
+        text = ""
         if champ in by_champ.index:
             first = by_champ.at[champ, "first"]
             early = ", one of the early roamers" if first < league_first - 30 else ""
-            text += (f": first roam at a median **{macro.mmss(first)}** on this champion "
-                     f"({int(by_champ.at[champ, 'games'])} pro games; all supports {macro.mmss(league_first)}){early}")
+            text += (f"First roam at a median of **{macro.mmss(first)}** on this champion "
+                     f"({int(by_champ.at[champ, 'games'])} pro games, all supports {macro.mmss(league_first)}){early}. ")
         if prof:
-            text += f". {them['names'].get('support', 'Their support')} roams first at {macro.mmss(prof[0]['first'])} overall"
-        notes.append(text + ".")
+            text += f"{them['names'].get('support', 'Their support')} roams first at {macro.mmss(prof[0]['first'])} overall."
+        if text:
+            notes.append((f"Their support, {champ}", ui.html(text.strip())))
     if jungle is not None and "jungle" in taken.values() and them["roster"].get("jungle"):
         champ = next(c for c, r in taken.items() if r == "jungle")
         jg = macro.jungle_games(jungle, picks_, tg_)
@@ -965,16 +998,16 @@ def show_draft_alerts(state, them, their_map_side, model, tg_=None, picks_=None)
         half = "top" if pred["start_top"] >= 0.5 else "bot"
         p = pred["start_top"] if half == "top" else 1 - pred["start_top"]
         lanes = pred["lanes"].drop("none")
-        notes.append(f"**Jungle {champ}** ({them['names'].get('jungle', '')}, {their_map_side} side): leans to a "
-                     f"**{macro.camp_label(their_map_side, half).lower()}** start ({p:.0%}); first gank most likely "
-                     f"**{lanes.idxmax()}** ({lanes.max():.0%}).")
+        notes.append((f"Their jungler, {champ}",
+                      ui.html(f"{them['names'].get('jungle', 'Their jungler')} on {their_map_side} side leans to a "
+                              f"**{macro.camp_label(their_map_side, half).lower()}** start ({p:.0%}). The first "
+                              f"gank most likely goes **{lanes.idxmax()}** ({lanes.max():.0%}).")))
     if notes:
-        st.markdown("**What their picks mean for the early game**")
-        for n in notes:
-            st.markdown("- " + n)
+        ui.heading("What their picks mean for the early game")
+        ui.tiles(notes, columns=2)
 
 
-LIVE, REPLAY = "Live draft", "Replay one of their past games"
+LIVE, REPLAY = "Live draft", "Replay a past draft"
 
 
 def history_before(cutoff):
@@ -992,10 +1025,54 @@ def game_lineup(game_rows, tid):
             "names": {r: str(n).strip() for r, n in zip(p["role"], p["player"])}}
 
 
+def lock_in():
+    choice = st.session_state.get("slot_choice")
+    if choice:
+        st.session_state.setdefault("draft_seq_list", []).append(choice)
+    st.session_state["slot_choice"] = None
+
+
+def undo_slot():
+    if st.session_state.get("draft_seq_list"):
+        st.session_state["draft_seq_list"].pop()
+    st.session_state["slot_choice"] = None
+
+
+def reset_draft():
+    st.session_state["draft_seq_list"] = []
+    st.session_state["slot_choice"] = None
+
+
+def live_entry(seq, locked, model, our_side):
+    """Live draft: enter the next slot. Shown under the advice, so the next step is always right there."""
+    if len(seq) < len(draft.ORDER):
+        side, action = draft.ORDER[len(seq)]
+        who = "your" if side == our_side else f"{teams.at[team_id, 'name']}'s"
+        used = set(seq) | set(locked)
+        options = ([draft.NO_BAN] if action == "ban" else []) + [c for c in model.champions if c not in used]
+        c1, c2, c3, c4 = st.columns([3.4, 1, 1, 1], vertical_alignment="bottom")
+        with c1:
+            st.selectbox(f"What was locked in {draft.LABELS[len(seq)]}, {who} {action}?", options, index=None,
+                         key="slot_choice", placeholder="Choose a champion")
+        with c2:
+            st.button("Lock in", type="primary", on_click=lock_in, key="lock_in", width="stretch",
+                      disabled=st.session_state.get("slot_choice") is None)
+    else:
+        c3, c4 = st.columns(2)
+    with c3:
+        st.button("Undo", on_click=undo_slot, key="undo_slot", width="stretch", disabled=not seq)
+    with c4:
+        st.button("Start over", on_click=reset_draft, key="reset_draft", width="stretch", disabled=not seq)
+
+
+def step_replay(delta, total):
+    st.session_state["replay_step"] = min(max(st.session_state.get("replay_step", 6) + delta, 0), total)
+
+
 def live_setup():
     options = list(teams.index)
     default_you = next((i for i, tid in enumerate(options) if "cloud9" in str(teams.at[tid, "name"]).lower()), 0)
-    c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+    c1, c2, c3, c4 = st.columns([1.7, 1, 1.5, 1])
     with c1:
         your_id = st.selectbox("Your team", options, index=default_you, key="your_team",
                                format_func=lambda tid: teams.at[tid, "name"])
@@ -1009,13 +1086,11 @@ def live_setup():
         game_no = st.selectbox("Game in the series", [1, 2, 3, 4, 5], key="game_no")
     our_side = "blue" if order == "First pick" else "red"   # position in the draft order
     model = pick_model(df)
-    locked = st.multiselect("Fearless: champions picked in earlier games of this series (both teams)",
-                            model.champions, key="locked", disabled=game_no == 1)
-    locked = locked if game_no > 1 else []
-    seq = st.multiselect("Draft so far, in order (6 bans, B1 R1 R2 B2 B3 R3, 4 bans, R4 B4 B5 R5). "
-                         f"Choose '{draft.NO_BAN}' for a skipped ban.",
-                         [draft.NO_BAN] + [c for c in model.champions if c not in locked],
-                         key="draft_seq", max_selections=len(draft.ORDER))
+    locked = []
+    if game_no > 1:
+        locked = st.multiselect("Fearless: champions picked in earlier games of this series (both teams)",
+                                model.champions, key="locked")
+    seq = list(st.session_state.get("draft_seq_list", []))
     return {"your_id": your_id, "our_side": our_side, "our_map": our_map, "game_no": game_no,
             "locked": locked, "seq": seq, "cutoff": None,
             "model": model, "us": team_lineup(your_id), "them": team_lineup(team_id), "actual": None}
@@ -1038,7 +1113,18 @@ def replay_setup():
     mine = g[g["team_id"] == team_id].iloc[0]
     by_seq = dict(zip(g["seq"].astype(int), g["champion"]))
     actual = [by_seq.get(i, draft.NO_BAN) for i in range(1, len(draft.ORDER) + 1)]
-    step = st.slider("Draft step (move it to walk through the draft)", 0, len(actual), value=6, key="replay_step")
+    total = len(actual)
+    if "replay_step" not in st.session_state:
+        st.session_state["replay_step"] = 6
+    b1, b2, b3 = st.columns([1, 5, 1], vertical_alignment="center")
+    with b1:
+        st.button("Back", on_click=step_replay, args=(-1, total), key="step_back", width="stretch",
+                  disabled=st.session_state["replay_step"] <= 0)
+    with b3:
+        st.button("Next", on_click=step_replay, args=(1, total), key="step_next", width="stretch", type="primary",
+                  disabled=st.session_state["replay_step"] >= total)
+    with b2:
+        step = st.slider("Draft step", 0, total, key="replay_step", label_visibility="collapsed")
     earlier = df[(df["series_id"] == sid) & (df["game"].astype(int) < int(game)) & (df["action"] == "pick")]
     history = df[df["date"] < mine["date"]]
     model = pick_model(history if len(history) else df)
@@ -1059,7 +1145,7 @@ def show_what_happened(setup, state, model, weights, unavailable):
         return
     real = actual[state.step]
     if real == draft.NO_BAN or real not in model.index:
-        st.info(f"What actually happened: {real}.")
+        replay_result(f"What actually happened: {html_escape(real)}.", len(actual))
         return
     us, them = setup["us"], setup["them"]
     if state.next_action == "pick":
@@ -1075,8 +1161,21 @@ def show_what_happened(setup, state, model, weights, unavailable):
         table = draft.their_ban(model, weights, state, us, unavailable, top=len(model.champions), them=them)
         dist = pd.Series(table["Chance %"].values, index=table["Champion"])
     rank = list(dist.index).index(real) + 1 if real in dist.index else None
-    where = f"#{rank} in the model's list" if rank else "not in the model's list"
-    st.info(f"What actually happened: **{real}** ({where}). Move the slider to see the next step.")
+    if rank == 1:
+        where = '<span class="hit">the app\'s top guess</span>'
+    else:
+        where = f"#{rank} on the app's list" if rank else "not on the app's list"
+    replay_result(f"What actually happened: <b>{html_escape(real)}</b>, {where}.", len(actual))
+
+
+def replay_result(markup, total):
+    """The real action, with a Next button beside it so the replay can go on without scrolling up."""
+    c1, c2 = st.columns([5, 1], vertical_alignment="center")
+    with c1:
+        ui.result(markup)
+    with c2:
+        st.button("Next turn", on_click=step_replay, args=(1, total), key="step_next_2", type="primary",
+                  width="stretch")
 
 
 def show_first_selection(your_id, your_name, them_name):
@@ -1098,9 +1197,10 @@ def show_first_selection(your_id, your_name, them_name):
 
 def show_draft_room():
     them_name = str(teams.at[team_id, "name"])
+    ui.section("Draft room", f"Enter the draft against {them_name} as it happens, or replay one of their past "
+                             "games to see what the app would have said at each turn.")
     source = st.radio("Draft source", [LIVE, REPLAY], key="draft_source", horizontal=True,
-                      captions=["Enter the draft as it happens", "Step through a real draft to see what the app "
-                                "would have said at each turn"])
+                      label_visibility="collapsed")
     setup = live_setup() if source == LIVE else replay_setup()
     if setup is None:
         return
@@ -1109,35 +1209,37 @@ def show_draft_room():
     our_map = setup["our_map"]
     h_df, h_tg, h_picks = history_before(setup.get("cutoff"))
     your_name = str(teams.at[your_id, "name"]) if your_id in teams.index else "Your team"
-    order_text = "first pick" if our_side == "blue" else "second pick"
-    slots_note = (" Slots are named by draft order, as in pro drafts before 2026: B1-B5 belong to the first-pick "
-                  "team and R1-R5 to the second, whichever side each team plays on."
-                  if our_map != our_side else "")
-    st.caption(f"Opponent: **{them_name}** (change it in the sidebar). You: **{your_name}**, {our_map} side, "
-               f"{order_text}.{slots_note}")
     backtest = load_backtest(str(PICK_BACKTEST), file_stamp(PICK_BACKTEST))
     weights = backtest["weights"] if backtest else None
     show_first_selection(your_id, your_name, them_name)
     state = draft.DraftState(seq, our_side)
     headers = {our_side: (your_name, our_map), draft.other(our_side): (them_name, draft.other(our_map))}
     st.markdown(board_html(state, headers), unsafe_allow_html=True)
+    if our_map != our_side:
+        st.caption("Slots are named by draft order, as in pro drafts before 2026: B1-B5 belong to the first-pick "
+                   "team and R1-R5 to the second, whichever side each team plays on.")
 
     us, them = setup["us"], setup["them"]
     unavailable = state.unavailable(locked)
-    st.divider()
     if state.done:
-        st.success("Draft complete.")
+        ui.result("The draft is complete. The early-game notes below are based on their five picks.")
     else:
         label = draft.LABELS[state.step]
         ours = state.next_side == our_side
-        st.subheader(f"Next: {label}, {'your' if ours else them_name + chr(39) + 's'} {state.next_action}")
         if ours and state.next_action == "pick":
             ctx = support_ctx(model, h_df)
             general, sup = draft.support_advice(model, weights, state, us, them, unavailable, ctx)
             lock, wait, note = draft.pick_advice(model, weights, state, us, them, unavailable, ctx)
+            if len(lock):
+                top = lock.iloc[0]
+                ui.move(f"Your pick, {label}", f"Lock {top['Champion']}",
+                        ui.html(f"{top['Role']} for {top['Player']}. {sentence(top['Why'])} "
+                                f"{top['Fit %']:.0f}% likely for your team here."))
+            ui.names("Also worth locking now", list(lock["Champion"].iloc[1:]))
+            ui.names("Can wait until your next pick", list(wait["Champion"]) if len(wait) else [])
             st.caption(note)
             if general or (len(sup) and sup["Why"].str.contains("strongest|build the comp").any()):
-                with st.container(border=True):
+                with st.container(key="support_rules"):
                     st.markdown("**Support rules** (from a support main: lock the support early when supports have "
                                 "little impact this meta, when one of the strongest is still open, or when your support "
                                 "plans an off-meta or role-limited champion they have played)")
@@ -1150,34 +1252,52 @@ def show_draft_room():
                         lines.append(f"- **{r['Champion']}** ({r['Fit %']}% likely for your team{games_text}): "
                                      f"{r['Why']}")
                     st.markdown("\n".join(lines))
-            st.markdown("**Lock now**: good fits the opponent may take or ban before your next pick")
-            show_table(clean(lock))
-            if len(wait):
-                st.markdown("**Can wait**: good fits that are unlikely to be gone by your next pick")
-                show_table(clean(wait))
-            st.caption("On average a counter pick won almost no lane gold in pro play (see Meta by patch in "
-                       "Pre-match prep), so contested picks come first and no role is held back only to counter it.")
+            with st.expander("See every option"):
+                st.markdown("**Lock now**: good fits the opponent may take or ban before your next pick")
+                show_table(clean(lock))
+                if len(wait):
+                    st.markdown("**Can wait**: good fits that are unlikely to be gone by your next pick")
+                    show_table(clean(wait))
+                st.caption("On average a counter pick won almost no lane gold in pro play (see Meta by patch in "
+                           "Pre-match prep), so contested picks come first and no role is held back only to "
+                           "counter it.")
         elif ours:
-            st.markdown(f"**Ban suggestions**: what {them_name} is most likely to pick next")
-            show_table(draft.ban_advice(model, weights, state, them, unavailable))
+            bans = draft.ban_advice(model, weights, state, them, unavailable)
+            if len(bans):
+                top = bans.iloc[0]
+                why = sentence(top["Why"]).replace("Their likely next pick", f"{them_name}'s most likely next pick")
+                ui.move(f"Your ban, {label}", f"Ban {top['Champion']}", ui.html(f"{top['Role']}. {why}"))
+                ui.names("Other ban options", list(bans["Champion"].iloc[1:]))
+            with st.expander("See every option"):
+                st.markdown(f"**Ban suggestions**: what {them_name} is most likely to pick next")
+                show_table(bans)
         elif state.next_action == "pick":
             table, open_r = draft.their_pick(model, weights, state, them, unavailable)
-            st.markdown(f"**{them_name}'s likely pick** (roles still open: "
-                        f"{', '.join(ROLE_LABEL[r] for r in open_r)})")
-            st.dataframe(table, hide_index=True)
+            ui.heading(f"{them_name}'s pick, {label}",
+                       f"Their most likely picks. Roles still open: {', '.join(ROLE_LABEL[r] for r in open_r)}.")
+            ui.likely([(r["Champion"], f"{r['Role']}, {r['Their player']}", r["Chance %"] / 100)
+                       for r in table.head(5).to_dict("records")])
             if backtest:
                 t = backtest["test"]
                 st.caption(f"Tested on {t['picks']:,} real pro picks, each predicted only from earlier games: the real "
                            f"pick was the top guess {pct(t['top1'])} of the time, in the top 5 {pct(t['top5'])} and "
                            f"in the top 10 {pct(t['top10'])}.")
+            with st.expander("See the full list"):
+                st.dataframe(table, hide_index=True)
         else:
-            st.markdown(f"**{them_name} may ban** (recent ban rates, what your team is likely to want, "
-                        f"and {them_name}'s own ban habits)")
-            st.dataframe(draft.their_ban(model, weights, state, us, unavailable, them=them), hide_index=True)
+            table = draft.their_ban(model, weights, state, us, unavailable, them=them)
+            ui.heading(f"{them_name}'s ban, {label}",
+                       f"What they may ban, from recent ban rates, what your team is likely to want, and "
+                       f"{them_name}'s own ban habits.")
+            ui.likely([(r["Champion"], "", r["Chance %"] / 100) for r in table.head(5).to_dict("records")])
             if backtest and "bans" in backtest:
                 b = backtest["bans"]["with_habits"]
                 st.caption(f"Tested on {b['bans']:,} real pro bans, each predicted only from earlier games: the real "
                            f"ban was the top guess {pct(b['top1'])} of the time and in the top 5 {pct(b['top5'])}.")
+            with st.expander("See the full list"):
+                st.dataframe(table, hide_index=True)
+    if source == LIVE:
+        live_entry(seq, locked, model, our_side)
     show_what_happened(setup, state, model, weights, unavailable)
     show_draft_alerts(state, them, draft.other(our_map), model, h_tg, h_picks)
 
@@ -1191,12 +1311,13 @@ def show_draft_room():
         else:
             st.info("No pocket picks in the current filter.")
 
-    st.subheader(f"Between games: what's left in the series (game {game_no})")
-    st.caption("Fearless Draft: once a champion is picked in a series, neither team can pick it again "
-               "(in all 745 series in the data, no champion was ever picked twice).")
-    lineups = {t["team_id"]: {r: (pid, t["names"].get(r, pid)) for r, pid in t["roster"].items()} for t in (us, them)}
-    show_series_planner(your_id, locked + [c for c in state.sequence if c != draft.NO_BAN and c in
-                                           state.picks["blue"] + state.picks["red"]], lineups, h_picks)
+    with st.expander(f"Between games: what each player has left after game {game_no}"):
+        st.caption("Fearless Draft: once a champion is picked in a series, neither team can pick it again "
+                   "(in all 745 series in the data, no champion was ever picked twice).")
+        lineups = {t["team_id"]: {r: (pid, t["names"].get(r, pid)) for r, pid in t["roster"].items()}
+                   for t in (us, them)}
+        show_series_planner(your_id, locked + [c for c in state.sequence if c != draft.NO_BAN and c in
+                                               state.picks["blue"] + state.picks["red"]], lineups, h_picks)
 
 
 @st.cache_resource
@@ -1211,6 +1332,8 @@ def support_ctx(model, drafts=None):
 
 # ======================================================== page
 if mode == PREP:
+    show_overview(report_ctx)
+    ui.section("All the numbers", "Every table and chart behind the overview, for when you want to check.")
     t_team, t_macro, t_jungle, t_fearless, t_meta, t_report = st.tabs(
         ["Team scouting", "Macro", "Jungle", "Fearless history", "Meta by patch", "Report"])
     with t_team:

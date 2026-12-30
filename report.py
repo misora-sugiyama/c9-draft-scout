@@ -100,17 +100,18 @@ def svg_map(paths, size=300):
 
 # ---------------------------------------------------------------- report
 
-def takeaways(c):
-    """Auto-written bullet points from the numbers in the report context `c`."""
+def takeaway_items(c):
+    """Auto-written key points from the numbers in the report context `c`, as (heading, markup)."""
     items = []
     if c.get("tendency"):
-        items.append(md(c["tendency"]))
+        items.append(("In the draft", md(re.sub(r"^Biggest tendency: ", "", c["tendency"]))))
     if c.get("bans") is not None and len(c["bans"]):
         top = c["bans"].head(3)
-        items.append("Ban targets (comfort picks still available): " + ", ".join(
-            f"<b>{esc(r.Champion)}</b> ({esc(r.Player)}, {r.Games} games)" for r in top.itertuples()) + ".")
+        items.append(("Ban targets", ", ".join(
+            f"<b>{esc(r.Champion)}</b> ({esc(r.Player)}, {r.Games} games)" for r in top.itertuples())
+            + " are comfort picks they can still play."))
     if c.get("objective_sentence"):
-        items.append(md(c["objective_sentence"]))
+        items.append(("Objectives", md(re.sub(r"^Biggest objective tendency: ", "", c["objective_sentence"]))))
     j = c.get("jungle")
     if j:
         parts = []
@@ -125,19 +126,25 @@ def takeaways(c):
         gank = ""
         if prof is not None and not pd.isna(prof["gank_secs"]):
             lanes = prof["gank_lanes"].drop("none")
-            gank = (f"; first gank usually <b>{lanes.idxmax()}</b> at around <b>{mmss(prof['gank_secs'])}</b>")
+            gank = (f", and the first gank usually goes <b>{lanes.idxmax()}</b> at around <b>{mmss(prof['gank_secs'])}</b>")
         if parts:
-            items.append(f"Jungler <b>{esc(j['name'])}</b> " + " and ".join(parts) + gank + ".")
+            items.append(("Their jungler", f"<b>{esc(j['name'])}</b> " + " and ".join(parts) + gank + "."))
     s = c.get("support")
     if s:
         stats, league, ranks = s["profile"]
-        items.append(f"Support <b>{esc(s['name'])}</b>: first roam at a median <b>{mmss(stats['first'])}</b> "
-                     f"(league {mmss(league['first'])}), {stats['roams']:.1f} roams and "
-                     f"{stats['kills']:.1f} roam kills per game before 14:00.")
+        items.append(("Their support", f"<b>{esc(s['name'])}</b> first roams at a median of <b>{mmss(stats['first'])}</b> "
+                                       f"(league {mmss(league['first'])}), with {stats['roams']:.1f} roams and "
+                                       f"{stats['kills']:.1f} roam kills per game before 14:00."))
     lanes = c.get("lanes")
     if lanes and not pd.isna(lanes.get("swap")):
-        items.append(f"Lane swaps in {pct(lanes['swap'])} of games (league {pct(lanes['league_swap'])}).")
+        items.append(("Lane swaps", f"They swap lanes in {pct(lanes['swap'])} of games "
+                                    f"(league {pct(lanes['league_swap'])})."))
     return items
+
+
+def takeaways(c):
+    """The key points as plain markup lines, for the printed report."""
+    return [f"{heading}: {body}" for heading, body in takeaway_items(c)]
 
 
 def prematch_report(c):
